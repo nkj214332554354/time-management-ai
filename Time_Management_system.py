@@ -3,14 +3,38 @@ import sqlite3
 import pandas as pd
 import datetime
 import bcrypt
+import random
 
-# OPTIONAL AI (PUT YOUR KEY IF YOU HAVE)
+# ---------------- SETTINGS ----------------
 USE_AI = False
 OPENAI_API_KEY = "your_api_key_here"
 
 if USE_AI:
     from openai import OpenAI
     client = OpenAI(api_key=OPENAI_API_KEY)
+
+# ---------------- UI CONFIG ----------------
+st.set_page_config(page_title="AI Productivity System", page_icon="⚡", layout="wide")
+
+# Premium UI
+st.markdown("""
+<style>
+body {
+    background: linear-gradient(135deg, #0f172a, #1e293b);
+    color: white;
+}
+.stMetric {
+    background: rgba(255,255,255,0.05);
+    padding: 15px;
+    border-radius: 15px;
+}
+.stButton>button {
+    background: linear-gradient(90deg, #22c55e, #16a34a);
+    color: white;
+    border-radius: 10px;
+}
+</style>
+""", unsafe_allow_html=True)
 
 # ---------------- DATABASE ----------------
 conn = sqlite3.connect("time_ai.db", check_same_thread=False)
@@ -52,9 +76,7 @@ def signup(username, password):
 def login(username, password):
     c.execute("SELECT password FROM users WHERE username=?", (username,))
     result = c.fetchone()
-    if result and check_password(password, result[0]):
-        return True
-    return False
+    return result and check_password(password, result[0])
 
 # ---------------- DATA ----------------
 def add_activity(username, activity, time_spent, category):
@@ -71,7 +93,7 @@ def get_data(username):
     )
 
 # ---------------- INSIGHTS ----------------
-def generate_advanced_insights(df):
+def generate_insights(df):
     if df.empty:
         return "No data yet."
 
@@ -81,32 +103,22 @@ def generate_advanced_insights(df):
     current_week = df["week"].max()
     last_week = current_week - 1
 
-    current_data = df[df["week"] == current_week]
-    last_data = df[df["week"] == last_week]
+    current = df[df["week"] == current_week]["time_spent"].sum()
+    last = df[df["week"] == last_week]["time_spent"].sum()
 
-    current_total = current_data["time_spent"].sum()
-    last_total = last_data["time_spent"].sum()
-
-    growth = current_total - last_total
+    growth = current - last
 
     study = df[df["category"] == "Study"]["time_spent"].sum()
     waste = df[df["category"] == "Waste"]["time_spent"].sum()
 
-    msg = f"""
-📊 Weekly Report:
-- This week: {current_total} hrs
-- Last week: {last_total} hrs
-- Growth: {growth} hrs
+    return f"""
+📊 Weekly Report  
+This Week: {current:.2f} hrs  
+Last Week: {last:.2f} hrs  
+Growth: {growth:.2f} hrs  
+
+Study: {study:.2f} hrs | Waste: {waste:.2f} hrs  
 """
-
-    if growth > 0:
-        msg += "\n🚀 You improved!"
-    else:
-        msg += "\n⚠️ Try to improve consistency."
-
-    msg += f"\n\nStudy: {study} hrs | Waste: {waste} hrs"
-
-    return msg
 
 # ---------------- STREAK ----------------
 def calculate_streak(df):
@@ -128,31 +140,38 @@ def calculate_streak(df):
     return streak
 
 # ---------------- CHATBOT ----------------
+def smart_reply():
+    replies = [
+        "Consistency beats intensity.",
+        "Stay focused and disciplined.",
+        "Small steps daily lead to big results.",
+        "Avoid distractions and stay sharp.",
+        "Track → Analyze → Improve.",
+        "You’re doing better than yesterday.",
+        "Focus on deep work sessions."
+    ]
+    return random.choice(replies)
+
 def chatbot_response(user_input, df):
-    if USE_AI:
-        prompt = f"""
-User data:
-{df.tail(20).to_string()}
+    if USE_AI and OPENAI_API_KEY != "your_api_key_here":
+        try:
+            prompt = f"{df.tail(10)}\nUser: {user_input}"
+            response = client.chat.completions.create(
+                model="gpt-4.1-mini",
+                messages=[{"role": "user", "content": prompt}]
+            )
+            return response.choices[0].message.content
+        except:
+            return "AI not available."
 
-User: {user_input}
-Give helpful productivity insight.
-"""
-        response = client.chat.completions.create(
-            model="gpt-4.1-mini",
-            messages=[{"role": "user", "content": prompt}]
-        )
-        return response.choices[0].message.content
-
-    # fallback
     if "progress" in user_input.lower():
-        return generate_advanced_insights(df)
+        return generate_insights(df)
 
-    return "Keep tracking your time. Consistency is key."
+    return smart_reply()
 
 # ---------------- UI ----------------
-st.set_page_config(page_title="AI Time System", layout="wide")
-
-st.title("⚡ AI Time Management System")
+st.title("⚡ AI Productivity System")
+st.caption("Track → Analyze → Improve")
 
 menu = ["Login", "Signup"]
 choice = st.sidebar.selectbox("Menu", menu)
@@ -160,19 +179,16 @@ choice = st.sidebar.selectbox("Menu", menu)
 if "user" not in st.session_state:
     st.session_state.user = None
 
-# ---------------- SIGNUP ----------------
+# SIGNUP
 if choice == "Signup":
     st.subheader("Create Account")
     u = st.text_input("Username")
     p = st.text_input("Password", type="password")
 
     if st.button("Signup"):
-        if signup(u, p):
-            st.success("Account created!")
-        else:
-            st.error("Username exists")
+        st.success("Account created!") if signup(u, p) else st.error("Username exists")
 
-# ---------------- LOGIN ----------------
+# LOGIN
 elif choice == "Login":
     st.subheader("Login")
     u = st.text_input("Username")
@@ -191,17 +207,30 @@ if st.session_state.user:
 
     df = get_data(st.session_state.user)
 
+    # GOAL
+    st.sidebar.subheader("🎯 Daily Goal")
+    goal = st.sidebar.number_input("Study Goal", 0.0, 24.0, 5.0)
+
+    today = str(datetime.date.today())
+    today_data = df[df["date"] == today]
+
+    today_study = today_data[today_data["category"] == "Study"]["time_spent"].sum()
+    progress = min(today_study / goal, 1.0) if goal > 0 else 0
+
+    st.sidebar.progress(progress)
+    st.sidebar.write(f"{today_study:.2f}/{goal} hrs")
+
+    # METRICS
     col1, col2, col3 = st.columns(3)
-
-    # ---- METRICS ----
-    total_time = df["time_spent"].sum() if not df.empty else 0
-    streak = calculate_streak(df)
-
-    col1.metric("Total Hours", total_time)
-    col2.metric("Streak 🔥", streak)
+    col1.metric("Total Hours", df["time_spent"].sum() if not df.empty else 0)
+    col2.metric("Streak 🔥", calculate_streak(df))
     col3.metric("Entries", len(df))
 
-    tab1, tab2, tab3 = st.tabs(["➕ Add", "📊 Dashboard", "🤖 AI Chat"])
+    # AI Insight
+    if not df.empty:
+        st.info("🧠 " + generate_insights(df))
+
+    tab1, tab2, tab3 = st.tabs(["➕ Add", "📊 Dashboard", "🤖 Chat"])
 
     # ADD
     with tab1:
@@ -217,22 +246,37 @@ if st.session_state.user:
     with tab2:
         if not df.empty:
             st.dataframe(df)
-
-            st.subheader("Category Breakdown")
             st.bar_chart(df.groupby("category")["time_spent"].sum())
+            st.line_chart(df.groupby("date")["time_spent"].sum())
 
-            st.subheader("Daily Trend")
-            daily = df.groupby("date")["time_spent"].sum()
-            st.line_chart(daily)
+            if st.button("📊 Daily Report"):
+                total = today_data["time_spent"].sum()
+                waste = today_data[today_data["category"] == "Waste"]["time_spent"].sum()
 
-            st.subheader("Insights")
-            st.write(generate_advanced_insights(df))
+                st.write(f"Total: {total} hrs | Waste: {waste} hrs")
+
+                if waste > today_study:
+                    st.warning("Reduce distractions!")
+                else:
+                    st.success("Great productivity!")
         else:
             st.write("No data yet.")
 
-    # CHAT
+    # CHAT UI
     with tab3:
-        user_msg = st.text_input("Ask something")
+        st.subheader("🤖 AI Assistant")
+
+        if "chat_history" not in st.session_state:
+            st.session_state.chat_history = []
+
+        user_msg = st.text_input("Type your message")
 
         if st.button("Send"):
-            st.write("🤖", chatbot_response(user_msg, df))
+            reply = chatbot_response(user_msg, df)
+            st.session_state.chat_history.append(("You", user_msg))
+            st.session_state.chat_history.append(("AI", reply))
+
+        for sender, msg in st.session_state.chat_history:
+            align = "right" if sender == "You" else "left"
+            color = "#22c55e" if sender == "You" else "#1e293b"
+            st.markdown(f"<div style='text-align:{align}; background:{color}; padding:10px; border-radius:10px; margin:5px'>{msg}</div>", unsafe_allow_html=True)
